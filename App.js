@@ -1,9 +1,7 @@
 import { useState } from 'react';
 import {
-  // 👉🏼 2026.11.08 ActivityIndicator는 작업이 진행 중임을 보여주는 로딩 표시 컴포넌트이다.
   ActivityIndicator,
   Image,
-  // Linking은 웹 주소를 휴대전화 브라우저와 같은 외부 앱으로 열 때 사용한다.
   Linking,
   Modal,
   Pressable,
@@ -13,644 +11,1731 @@ import {
   TextInput,
   View,
 } from 'react-native';
-/**
- * 👉🏼 2026.11.08 `* as ImagePicker`는 패키지가 제공하는 기능 전체를 ImagePicker라는 객체로 묶어 가져오는 문법이다.
- * 따라서 갤러리를 열 때는 `ImagePicker.launchImageLibraryAsync`처럼 객체 이름 뒤에 필요한 기능을 붙여 사용한다.
- */
+
 import * as ImagePicker from 'expo-image-picker';
-
-/**
- * 👉🏼 2026.11.08 ImagePicker는 선택한 사진 자체가 아니라 사진의 위치를 나타내는 URI를 반환한다.
- * 이 URI를 서버로 전송 가능한 File 객체로 변환하기 위해 expo-file-system에서 File만 선택해 가져온다.
- */
 import { File } from 'expo-file-system';
-
-/**
- * 👉🏼 2026.11.08 File 객체가 포함된 FormData를 서버로 전송하기 위해 Expo의 fetch를 가져온다.
- * fetch는 요청 주소와 설정을 받아 HTTP 요청을 보내며, 서버 응답을 Promise 형태로 반환한다.
- */
-import { fetch } from 'expo/fetch';
-
+import { fetch as expoFetch } from 'expo/fetch';
 import { StatusBar } from 'expo-status-bar';
 
-/**
- * 👉🏼 2026.11.08 레고 부품 사진을 분석할 Brickognize API 주소를 상수로 저장한다.
- * API 주소는 실행 중에 바꿀 필요가 없으므로 const로 선언하며, `top_k_items=3`을 붙여 유사한 후보를 최대 3개까지 요청한다.
- */
+
+// ======================================================
+// API SETTINGS
+// ======================================================
+
 const BRICKOGNIZE_PARTS_URL =
   'https://api.brickognize.com/predict/parts/?top_k_items=3';
-  const REBRICKABLE_API_KEY =
+
+const REBRICKABLE_API_KEY =
   process.env.EXPO_PUBLIC_REBRICKABLE_API_KEY;
-  
+
+
+// ======================================================
+// APP
+// ======================================================
+
 export default function App() {
-  const [hasStarted, setHasStarted] = useState(false);
+
+  // ----------------------------------------------------
+  // SCREEN
+  // ----------------------------------------------------
+  //
+  // start     = set number input
+  // confirm   = confirm the LEGO set
+  // recognize = photo / part recognition
+  //
+
+  const [screen, setScreen] = useState('start');
+
+
+  // ----------------------------------------------------
+  // LEGO SET
+  // ----------------------------------------------------
+
   const [setNumber, setSetNumber] = useState('');
   const [setNumberError, setSetNumberError] = useState('');
+
   const [setInfo, setSetInfo] = useState(null);
-const [isLoadingSet, setIsLoadingSet] = useState(false);
-  /**
-   * 👉🏼 2026.11.08 화면이 기억해야 하는 값을 useState를 이용해 상태(state)로 관리한다.
-   * useState는 현재 값과 그 값을 변경하는 함수를 배열로 반환하므로, 구조 분해 할당을 이용해 두 값을 각각 받는다.
-   * 상태 변경 함수를 실행하면 React가 새로운 값을 기준으로 화면을 다시 렌더링한다. null은 아직 값이 없음을, false는 현재 분석 중이 아님을 나타낸다.
-   */
+
+  // Full inventory of parts inside the confirmed set
+  const [setParts, setSetParts] = useState([]);
+
+  const [isLoadingSet, setIsLoadingSet] = useState(false);
+  const [isLoadingParts, setIsLoadingParts] = useState(false);
+
+
+  // ----------------------------------------------------
+  // PHOTO / PART RECOGNITION
+  // ----------------------------------------------------
+
   const [selectedImage, setSelectedImage] = useState(null);
   const [recognizedPart, setRecognizedPart] = useState(null);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
-  const [resetVisible, setResetVisible] = useState(false);
 
-  /**
-   * 👉🏼 2026.11.08 안내와 오류 메시지를 하나의 공통 모달로 표시하기 위해 필요한 상태이다.
-   * isMessageModalVisible은 모달의 표시 여부를 관리하고, modalTitle과 modalMessage는 모달에 표시할 제목과 내용을 저장한다.
-   */
-  const [isMessageModalVisible, setIsMessageModalVisible] = useState(false);
+
+  // ----------------------------------------------------
+  // MESSAGE MODAL
+  // ----------------------------------------------------
+
+  const [messageVisible, setMessageVisible] = useState(false);
   const [modalTitle, setModalTitle] = useState('');
   const [modalMessage, setModalMessage] = useState('');
 
-  /**
-   * 👉🏼 2026.11.08 제목과 내용을 매개변수로 받아 공통 메시지 모달을 여는 함수이다.
-   * 여러 오류 처리 구간에서 같은 상태 변경 코드를 반복하지 않도록 하나의 함수로 묶어 재사용한다.
-   */
+
+  // ----------------------------------------------------
+  // RESET MODAL
+  // ----------------------------------------------------
+
+  const [resetVisible, setResetVisible] = useState(false);
+
+
+  // ======================================================
+  // COMMON MESSAGE FUNCTIONS
+  // ======================================================
+
   function showMessage(title, message) {
     setModalTitle(title);
     setModalMessage(message);
-    setIsMessageModalVisible(true);
+    setMessageVisible(true);
   }
 
-  // 👉🏼 2026.11.08 모달 표시 상태를 false로 변경해 모달을 닫는다.
+
   function closeMessage() {
-    setIsMessageModalVisible(false);
-  }
-    async function fetchSetInfo() {
-  const enteredNumber = setNumber.trim();
-
-  if (!enteredNumber) {
-    showMessage(
-      'Set number required',
-      'Please enter a LEGO set number.'
-    );
-
-    return false;
+    setMessageVisible(false);
   }
 
-  // Rebrickable에서는 일반적으로 75192-1 같은 형식을 사용한다.
-  const rebrickableSetNumber = enteredNumber.includes('-')
-    ? enteredNumber
-    : `${enteredNumber}-1`;
 
-  setIsLoadingSet(true);
+  // ======================================================
+  // SET NUMBER FORMAT
+  // ======================================================
 
-  try {
-    const response = await fetch(
-      `https://rebrickable.com/api/v3/lego/sets/${rebrickableSetNumber}/`,
-      {
-        method: 'GET',
-        headers: {
-          Authorization: `key ${REBRICKABLE_API_KEY}`,
-          Accept: 'application/json',
-        },
-      }
-    );
+  function normalizeSetNumber(value) {
 
-    if (!response.ok) {
-      throw new Error(`Set request failed: ${response.status}`);
+    const cleanNumber = value.trim();
+
+    /*
+      Rebrickable normally uses:
+
+      75192-1
+
+      If the user types:
+
+      75192
+
+      BrickBack converts it to:
+
+      75192-1
+    */
+
+    if (cleanNumber.includes('-')) {
+      return cleanNumber;
     }
 
-    const data = await response.json();
-
-    console.log('Rebrickable set info:', data);
-
-    setSetInfo(data);
-
-    return true;
-  } catch (error) {
-    console.error(error);
-
-    showMessage(
-      'Set not found',
-      'BrickBack could not find this LEGO set. Please check the set number.'
-    );
-
-    return false;
-  } finally {
-    setIsLoadingSet(false);
+    return `${cleanNumber}-1`;
   }
 
-  }
-  async function startApp() {
-  if (!setNumber.trim()) {
-    setSetNumberError('Please enter a LEGO set number.');
-    return;
-  }
 
-  setSetNumberError('');
+  // ======================================================
+  // STEP 1
+  // GET BASIC SET INFORMATION
+  // ======================================================
 
-  const success = await fetchSetInfo();
+  async function fetchSetInfo() {
 
-  if (success) {
-    setHasStarted(true);
-  }
-}
-  const showResetModal = () => {
-  setResetVisible(true);
-};
+    const enteredNumber = setNumber.trim();
 
-const closeResetModal = () => {
-  setResetVisible(false);
-};
 
-const resetApp = () => {
-  setSelectedImage(null);
-  setRecognizedPart(null);
-  setResetVisible(false);
-};
+    if (!enteredNumber) {
 
-  /**
-   * 👉🏼 2026.11.08 갤러리를 열고 사용자가 선택한 사진 정보를 상태에 저장하는 함수이다.
-   * 갤러리 선택은 결과가 즉시 결정되지 않는 비동기 작업이므로 함수를 async로 선언하고, await로 결과를 받은 뒤 다음 코드를 실행한다.
-   */
-  async function handleSelectImage() {
-    // try 안에서 오류가 발생하면 앱을 중단하지 않고 catch로 이동해 오류를 처리한다.
-    try {
-      /**
-       * launchImageLibraryAsync는 휴대전화 갤러리를 열고 선택 결과를 Promise로 반환한다.
-       * await를 사용하면 사용자가 사진을 선택하거나 취소할 때까지 기다린 후 result에 결과를 저장한다.
-       */
-      const result = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ['images'],
-        allowsEditing: true,
-        aspect: [1, 1],
-        quality: 0.8,
-      });
-
-      /**
-       * 사용자가 선택을 취소했거나 실제 사진 정보가 없으면 이후 작업을 진행할 수 없으므로 return으로 함수를 종료한다.
-       * `||`는 두 조건 중 하나라도 참인지 확인하고, `?.`는 앞의 값이 없을 때 오류 대신 undefined를 반환하는 optional chaining 문법이다.
-       */
-      if (result.canceled || !result.assets?.[0]) {
-        return;
-      }
-
-      // assets는 선택한 사진 정보가 담긴 배열이며, [0]은 그 배열의 첫 번째 사진을 가리킨다.
-      setSelectedImage(result.assets[0]);
-
-      // 👉🏼 2026.11.08 새 사진을 선택하면 이전 인식 결과가 남지 않도록 recognizedPart를 null로 초기화한다.
-      setRecognizedPart(null);
-    } catch (error) {
-      console.error(error);
-      showMessage('사진 선택 실패', '사진을 불러오지 못했습니다. 다시 시도해주세요.');
-    }
-  }
-
-  // 👉🏼 2026.11.08 선택한 사진을 Brickognize에 전송하고 가장 유사한 부품을 상태에 저장하는 함수이다.
-  async function handleRecognizePart() {
-    /**
-     * 선택한 사진의 URI가 없거나 이미 분석 중이면 API 요청을 보내지 않는다.
-     * `!`는 값의 참과 거짓을 반대로 바꾸므로, `!selectedImage?.uri`는 사용할 사진 URI가 없다는 조건을 나타낸다.
-     */
-    if (!selectedImage?.uri || isAnalyzing) {
-      if (!selectedImage?.uri) {
-        showMessage(
-          '사진이 필요합니다',
-          '먼저 레고 부품 사진을 선택해주세요.'
-        );
-      }
+      setSetNumberError(
+        'Please enter a LEGO set number.'
+      );
 
       return;
     }
 
-    // 요청을 시작하기 전에 로딩 상태를 켜고, 화면에 남아 있는 이전 인식 결과를 지운다.
+
+    if (!REBRICKABLE_API_KEY) {
+
+      showMessage(
+        'API key missing',
+        'The Rebrickable API key could not be loaded.'
+      );
+
+      return;
+    }
+
+
+    const rebrickableSetNumber =
+      normalizeSetNumber(enteredNumber);
+
+
+    setIsLoadingSet(true);
+    setSetNumberError('');
+    setSetInfo(null);
+
+
+    try {
+
+      const response = await expoFetch(
+        `https://rebrickable.com/api/v3/lego/sets/${rebrickableSetNumber}/`,
+        {
+          method: 'GET',
+
+          headers: {
+            Authorization: `key ${REBRICKABLE_API_KEY}`,
+            Accept: 'application/json',
+          },
+        }
+      );
+
+
+      if (response.status === 404) {
+
+        setSetNumberError(
+          'We could not find that LEGO set.'
+        );
+
+        return;
+      }
+
+
+      if (!response.ok) {
+
+        throw new Error(
+          `Rebrickable set request failed: ${response.status}`
+        );
+      }
+
+
+      const data = await response.json();
+
+
+      console.log(
+        'SET INFO:',
+        data
+      );
+
+
+      setSetInfo(data);
+
+
+      /*
+        IMPORTANT:
+
+        We DO NOT load the full parts list yet.
+
+        First, the user checks that the set
+        shown on screen is correct.
+      */
+
+      setScreen('confirm');
+
+
+    } catch (error) {
+
+      console.error(
+        'SET INFO ERROR:',
+        error
+      );
+
+
+      showMessage(
+        'Could not load set',
+        'BrickBack could not load the LEGO set. Please check your internet connection and try again.'
+      );
+
+    } finally {
+
+      setIsLoadingSet(false);
+    }
+  }
+
+
+  // ======================================================
+  // STEP 2
+  // USER CONFIRMS THE SET
+  //
+  // THEN LOAD THE FULL PARTS LIST
+  // ======================================================
+
+  async function confirmSet() {
+
+    if (!setInfo?.set_num) {
+      return;
+    }
+
+
+    setIsLoadingParts(true);
+
+
+    try {
+
+      let allParts = [];
+
+
+      /*
+        Rebrickable returns inventories in pages.
+
+        "next" contains the URL of the next page.
+
+        We keep loading pages until next becomes null.
+      */
+
+      let nextUrl =
+        `https://rebrickable.com/api/v3/lego/sets/${setInfo.set_num}/parts/?page_size=1000`;
+
+
+      while (nextUrl) {
+
+        const response = await expoFetch(
+          nextUrl,
+          {
+            method: 'GET',
+
+            headers: {
+              Authorization:
+                `key ${REBRICKABLE_API_KEY}`,
+
+              Accept: 'application/json',
+            },
+          }
+        );
+
+
+        if (!response.ok) {
+
+          throw new Error(
+            `Rebrickable parts request failed: ${response.status}`
+          );
+        }
+
+
+        const data = await response.json();
+
+
+        if (Array.isArray(data.results)) {
+
+          allParts = [
+            ...allParts,
+            ...data.results,
+          ];
+        }
+
+
+        nextUrl = data.next || null;
+      }
+
+
+      console.log(
+        'TOTAL SET PART RECORDS:',
+        allParts.length
+      );
+
+
+      console.log(
+        'SET PARTS:',
+        allParts
+      );
+
+
+      /*
+        Save the complete parts inventory.
+
+        BrickBack can now use this later
+        when comparing a recognized part.
+      */
+
+      setSetParts(allParts);
+
+
+      // Go to the existing part-recognition screen
+      setScreen('recognize');
+
+
+    } catch (error) {
+
+      console.error(
+        'PARTS LIST ERROR:',
+        error
+      );
+
+
+      showMessage(
+        'Could not load parts',
+        'BrickBack found the set, but could not load its parts list. Please try again.'
+      );
+
+    } finally {
+
+      setIsLoadingParts(false);
+    }
+  }
+
+
+  // ======================================================
+  // WRONG SET
+  // ======================================================
+
+  function chooseDifferentSet() {
+
+    setSetInfo(null);
+    setSetParts([]);
+
+    setScreen('start');
+  }
+
+
+  // ======================================================
+  // RESET EVERYTHING
+  // ======================================================
+
+  function resetApp() {
+
+    setSetNumber('');
+    setSetNumberError('');
+
+    setSetInfo(null);
+    setSetParts([]);
+
+    setSelectedImage(null);
+    setRecognizedPart(null);
+
+    setResetVisible(false);
+
+    setScreen('start');
+  }
+
+
+  // ======================================================
+  // SELECT PHOTO
+  // ======================================================
+
+  async function handleSelectImage() {
+
+    try {
+
+      const result =
+        await ImagePicker.launchImageLibraryAsync({
+
+          mediaTypes: ['images'],
+
+          allowsEditing: true,
+
+          aspect: [1, 1],
+
+          quality: 0.8,
+        });
+
+
+      if (
+        result.canceled ||
+        !result.assets?.[0]
+      ) {
+        return;
+      }
+
+
+      setSelectedImage(
+        result.assets[0]
+      );
+
+
+      // Remove old recognition result
+      setRecognizedPart(null);
+
+
+    } catch (error) {
+
+      console.error(
+        'PHOTO ERROR:',
+        error
+      );
+
+
+      showMessage(
+        'Photo selection failed',
+        'The photo could not be loaded. Please try again.'
+      );
+    }
+  }
+
+
+  // ======================================================
+  // IDENTIFY LEGO PART
+  // ======================================================
+
+  async function handleRecognizePart() {
+
+    if (!selectedImage?.uri) {
+
+      showMessage(
+        'Photo required',
+        'Please select a photo of the LEGO piece first.'
+      );
+
+      return;
+    }
+
+
+    if (isAnalyzing) {
+      return;
+    }
+
+
     setIsAnalyzing(true);
     setRecognizedPart(null);
 
+
     try {
-      /**
-       * 👉🏼 2026.11.08 선택한 사진의 URI를 FormData에 넣을 수 있는 File 객체로 변환한다.
-       * new는 클래스가 정의한 형식을 바탕으로 새로운 객체(instance)를 생성할 때 사용하는 문법이다.
-       */
-      const imageFile = new File(selectedImage.uri);
 
-      /**
-       * 👉🏼 2026.11.08 이미지 파일을 multipart/form-data 형식으로 전송하기 위해 FormData 객체를 만든다.
-       * append는 전송할 데이터를 `필드 이름과 값`의 형태로 추가하는 메서드이며, query_image는 Brickognize가 사진을 받을 때 요구하는 필드 이름이다.
-       */
-      const formData = new FormData();
-      formData.append('query_image', imageFile);
-      formData.append('name','Junseo');
-      /**
-       * 👉🏼 2026.11.08 fetch를 사용해 Brickognize API에 HTTP 요청을 보내고 서버 응답을 기다린다.
-       * 첫 번째 인자에는 요청 주소를 전달하고, 두 번째 인자 객체에는 요청 방식과 헤더, 본문 등의 설정을 전달한다.
-       */
-      const response = await fetch(BRICKOGNIZE_PARTS_URL, {
-        // POST는 서버에 사진과 같은 데이터를 전달할 때 사용하는 HTTP 요청 방식이다.
-        method: 'POST',
-        // Accept 헤더를 통해 서버 응답을 JSON 형식으로 받고 싶다는 정보를 전달한다.
-        headers: {
-          Accept: 'application/json',
-        },
-        // body에는 서버로 전송할 실제 사진 데이터가 들어 있는 formData를 지정한다.
-        body: formData,
-      });
+      /*
+        Convert the selected photo URI
+        into a File object.
+      */
 
-      /**
-       * response.ok는 HTTP 상태 코드가 성공 범위인지 나타내는 boolean 값이다.
-       * 성공하지 않은 응답이라면 throw로 오류를 발생시켜 아래의 catch 블록에서 처리하도록 한다.
-       */
+      const imageFile =
+        new File(selectedImage.uri);
+
+
+      /*
+        FormData lets us send
+        the image file to Brickognize.
+      */
+
+      const formData =
+        new FormData();
+
+
+      formData.append(
+        'query_image',
+        imageFile
+      );
+
+
+      const response =
+        await expoFetch(
+          BRICKOGNIZE_PARTS_URL,
+          {
+            method: 'POST',
+
+            headers: {
+              Accept: 'application/json',
+            },
+
+            body: formData,
+          }
+        );
+
+
       if (!response.ok) {
+
         throw new Error(
           `Brickognize request failed: ${response.status}`
         );
       }
 
-      // response.json을 실행해 서버가 보낸 JSON 데이터를 JavaScript 객체로 변환한다.
-      const data = await response.json();
 
-      /**
-       * 👉🏼 2026.11.08 응답의 items가 배열인지 확인한 뒤 가장 유사도가 높은 첫 번째 후보를 가져온다.
-       * Array.isArray는 값이 배열인지 검사하고, `[0]`은 배열의 첫 번째 항목을 가리킨다. 삼항 연산자는 조건이 참이면 첫 번째 값을, 거짓이면 두 번째 값을 선택한다.
-       */
-      const topCandidate = Array.isArray(data.items)
-        ? data.items[0]
-        : null;
+      const data =
+        await response.json();
+
+
+      /*
+        Brickognize returns several candidates.
+
+        For now we use the highest-scoring one.
+      */
+
+      const topCandidate =
+        Array.isArray(data.items)
+          ? data.items[0]
+          : null;
+
 
       if (!topCandidate) {
+
         showMessage(
-          '인식 결과 없음',
-          '사진에서 레고 부품을 찾지 못했습니다. 부품이 크게 보이는 사진으로 다시 시도해주세요.'
+          'No part found',
+          'BrickBack could not identify a LEGO piece in this photo. Try another photo with the piece clearly visible.'
         );
 
         return;
       }
 
-      // 인식 결과를 상태에 저장하면 React가 변경을 감지하고 결과 카드를 다시 렌더링한다.
-      setRecognizedPart(topCandidate);
+
+      console.log(
+        'RECOGNIZED PART:',
+        topCandidate
+      );
+
+
+      setRecognizedPart(
+        topCandidate
+      );
+
+
     } catch (error) {
-      console.error(error);
+
+      console.error(
+        'RECOGNITION ERROR:',
+        error
+      );
+
 
       showMessage(
-        '부품 인식 실패',
-        '사진 전송 또는 서버 통신 중 문제가 발생했습니다. 다시 시도해주세요.'
+        'Recognition failed',
+        'There was a problem analyzing the photo. Please try again.'
       );
+
     } finally {
-      // finally는 요청의 성공과 실패에 관계없이 항상 실행되므로 로딩 상태를 끄기에 적합하다.
+
       setIsAnalyzing(false);
     }
   }
 
-  // 👉🏼 2026.11.08 인식된 부품의 외부 상세정보 페이지를 휴대전화 브라우저로 여는 함수이다.
-  async function handleOpenPartLink() {
-    // optional chaining을 사용해 recognizedPart가 없더라도 오류가 발생하지 않게 외부 링크 배열을 가져온다.
-    const externalSites = recognizedPart?.external_sites;
 
-    /**
-     * externalSites가 배열이 아니거나 배열의 길이가 0이면 연결할 페이지가 없다고 안내하고 함수를 종료한다.
-     * `===`는 값과 자료형이 모두 같은지 비교하는 일치 연산자이다.
-     */
-    if (!Array.isArray(externalSites) || externalSites.length === 0) {
+  // ======================================================
+  // CHECK IF RECOGNIZED PART IS INSIDE THE SET
+  // ======================================================
+
+  function getRecognizedPartMatch() {
+
+   function getRecognizedPartMatch() {
+  // 아직 부품을 인식하지 않았다면 비교하지 않는다.
+  if (!recognizedPart?.id) {
+    return null;
+  }
+
+  // Brickognize가 찾은 부품 번호
+  const recognizedPartNumber = String(recognizedPart.id);
+
+  // 입력한 LEGO 세트의 전체 부품 중
+  // 같은 부품 번호를 가진 것만 찾는다.
+  const matchingParts = setParts.filter((item) => {
+    const setPartNumber = String(item?.part?.part_num);
+
+    return setPartNumber === recognizedPartNumber;
+  });
+
+  // 같은 부품 번호가 하나도 없다면
+  if (matchingParts.length === 0) {
+    return {
+      found: false,
+      quantity: 0,
+      spareQuantity: 0,
+    };
+  }
+
+  // 실제 조립에 사용되는 부품 개수
+  const quantity = matchingParts
+    .filter((item) => !item.is_spare)
+    .reduce((total, item) => {
+      return total + (Number(item.quantity) || 0);
+    }, 0);
+
+  // 여분(spare) 부품 개수
+  const spareQuantity = matchingParts
+    .filter((item) => item.is_spare)
+    .reduce((total, item) => {
+      return total + (Number(item.quantity) || 0);
+    }, 0);
+
+  return {
+    found: quantity > 0,
+    quantity: quantity,
+    spareQuantity: spareQuantity,
+  };
+}
+
+  const recognizedPartMatch =
+    getRecognizedPartMatch();
+
+
+  // ======================================================
+  // OPEN EXTERNAL PART INFORMATION
+  // ======================================================
+
+  async function handleOpenPartLink() {
+
+    const externalSites =
+      recognizedPart?.external_sites;
+
+
+    if (
+      !Array.isArray(externalSites) ||
+      externalSites.length === 0
+    ) {
+
       showMessage(
-        '상세정보 없음',
-        '이 부품에 연결된 상세정보 페이지가 없습니다.'
+        'No part information',
+        'No external information page is available for this part.'
       );
 
       return;
     }
 
-    /**
-     * 👉🏼 2026.11.08 find를 사용해 배열을 순서대로 검사하고 이름이 bricklink인 첫 번째 항목을 찾는다.
-     * `(site) => ...`는 각 배열 항목을 검사할 때 실행되는 화살표 함수이며, toLowerCase로 문자열을 소문자로 바꿔 대소문자 차이 없이 비교한다.
-     */
-    const brickLinkSite = externalSites.find(
-      (site) => site.name?.toLowerCase() === 'bricklink'
-    );
 
-    /**
-     * 👉🏼 2026.11.08 BrickLink를 찾았다면 해당 값을 사용하고, 찾지 못했다면 배열의 첫 번째 사이트를 선택한다.
-     * 이처럼 `||`는 앞의 값이 없을 때 뒤의 값을 대신 선택하는 용도로도 사용할 수 있다.
-     */
-    const selectedSite = brickLinkSite || externalSites[0];
+    const brickLinkSite =
+      externalSites.find(
+        (site) =>
+          site.name?.toLowerCase() ===
+          'bricklink'
+      );
 
-    /**
-     * 👉🏼 2026.11.08 선택된 외부 사이트 객체를 console.log로 출력해 Expo 터미널에서 확인한다.
-     * 이 로그는 앱 화면에는 표시되지 않으며, 개발 중 데이터의 구조와 실제 값을 확인하는 디버깅 용도로 사용한다.
-     */
-    console.log('Brickognize 외부 링크:', selectedSite);
+
+    const selectedSite =
+      brickLinkSite ||
+      externalSites[0];
+
 
     try {
-      /**
-       * Linking.openURL은 전달받은 URL을 처리할 수 있는 휴대전화 앱을 실행한다.
-       * 현재 전달하는 값은 웹 주소이므로 휴대전화의 기본 브라우저가 열린다.
-       */
-      await Linking.openURL(selectedSite.url);
+
+      await Linking.openURL(
+        selectedSite.url
+      );
+
+
     } catch (error) {
-      console.error(error);
+
+      console.error(
+        'LINK ERROR:',
+        error
+      );
+
 
       showMessage(
-        '페이지 열기 실패',
-        '부품 상세정보 페이지를 열지 못했습니다.'
+        'Could not open page',
+        'The part information page could not be opened.'
       );
     }
   }
-if (!hasStarted) {
-  return (
-    <View style={styles.startScreen}>
-      <StatusBar style="dark" />
 
-      <View style={styles.startContent}>
-        <Text style={styles.startTitle}>
+
+  // ======================================================
+  // START SCREEN
+  // ======================================================
+
+  function renderStartScreen() {
+
+    return (
+
+      <View style={styles.centerScreen}>
+
+        <Text style={styles.brand}>
+          BrickBack
+        </Text>
+
+
+        <Text style={styles.bigTitle}>
           Enter your LEGO set number to start
         </Text>
 
+
+        <Text style={styles.description}>
+          BrickBack will find your LEGO set before identifying the loose piece.
+        </Text>
+
+
         <TextInput
-          style={styles.setNumberInput}
+          style={styles.input}
+
           value={setNumber}
+
           onChangeText={(text) => {
+
             setSetNumber(text);
             setSetNumberError('');
           }}
+
           placeholder="Example: 75192"
+
           placeholderTextColor="#98A2B3"
+
           keyboardType="number-pad"
+
+          returnKeyType="done"
+
+          editable={!isLoadingSet}
+
+          onSubmitEditing={
+            fetchSetInfo
+          }
         />
 
+
         {setNumberError ? (
-          <Text style={styles.setNumberError}>
+
+          <Text style={styles.errorText}>
             {setNumberError}
           </Text>
+
         ) : null}
 
-        <Pressable
-          style={styles.startButton}
-          onPress={startApp}
-        >
-          <Text style={styles.startButtonText}>
-            Start
-          </Text>
-        </Pressable>
-      </View>
-    </View>
-  );
-}
-  return (
-    <View style={styles.screen}>
-      <StatusBar style="dark" />
-      {selectedImage && (
-  <Pressable onPress={showResetModal}>
-    <Text>처음부터 다시</Text>
-  </Pressable>
-  )}
 
-      <ScrollView
-        contentContainerStyle={styles.content}
-        showsVerticalScrollIndicator={false}
-      >
-        <Text style={styles.title}>레고 부품 찾기</Text>
-        {setInfo && (
-  <View>
-    <Text>{setInfo.name}</Text>
-    <Text>Set: {setInfo.set_num}</Text>
-    <Text>Year: {setInfo.year}</Text>
-    <Text>Parts: {setInfo.num_parts}</Text>
-  </View>
-)}
-        <Text style={styles.subtitle}>
-          부품 사진을 선택하고 가장 유사한 레고 부품을 확인해보세요.
-        </Text>
-
-        {/**
-         * 👉🏼 2026.11.08 selectedImage 상태에 값이 있는지 확인해 서로 다른 화면을 표시한다.
-         * JSX 안에서 삼항 연산자를 사용하며, 값이 있으면 선택한 사진을 보여주고 값이 없으면 안내 문구를 보여준다.
-         */}
-        <View style={styles.imageFrame}>
-          {selectedImage ? (
-            <Image
-              // JSX의 바깥 중괄호는 JavaScript 값을 넣고, 안쪽 중괄호는 객체를 만든다.
-              source={{ uri: selectedImage.uri }}
-              style={styles.selectedImage}
-              resizeMode="cover"
-            />
-          ) : (
-            <View style={styles.imagePlaceholder}>
-              <Text style={styles.placeholderTitle}>선택한 사진이 없습니다</Text>
-              <Text style={styles.placeholderText}>
-                레고 부품이 선명하게 보이는 사진을 선택해주세요.
-              </Text>
-            </View>
-          )}
-        </View>
-
-        {/**
-         * 👉🏼 2026.11.08 Pressable은 사용자의 터치를 처리하는 버튼 역할의 컴포넌트이다.
-         * onPress에는 터치할 때 실행할 함수를 전달하고, disabled에는 버튼을 비활성화할 조건을 전달한다. 버튼 문구도 selectedImage 상태에 따라 변경한다.
-         */}
-        <Pressable
-          style={styles.secondaryButton}
-          onPress={handleSelectImage}
-          disabled={isAnalyzing}
-        >
-          <Text style={styles.secondaryButtonText}>
-          {selectedImage ? '사진다시선택': '사진선택'}
-          </Text>
-        </Pressable>
-
-        {/**
-         * 👉🏼 2026.11.08 선택한 사진이 없거나 이미 분석 중이면 부품 인식 버튼을 비활성화한다.
-         * style에 배열을 전달하면 여러 스타일을 순서대로 합칠 수 있고, `&&`를 사용하면 앞의 조건이 참일 때만 비활성화 스타일을 추가할 수 있다.
-         * 버튼 내부에서는 isAnalyzing 값에 따라 로딩 화면과 기본 문구를 번갈아 렌더링한다.
-         */}
         <Pressable
           style={[
             styles.primaryButton,
-            (!selectedImage || isAnalyzing) && styles.disabledButton,
+
+            isLoadingSet &&
+              styles.disabledButton,
           ]}
-          onPress={handleRecognizePart}
-          disabled={!selectedImage || isAnalyzing}
+
+          onPress={fetchSetInfo}
+
+          disabled={isLoadingSet}
         >
-          {isAnalyzing ? (
+
+          {isLoadingSet ? (
+
             <View style={styles.loadingRow}>
-              <ActivityIndicator color="#FFFFFF" size="small" />
-              <Text style={styles.primaryButtonText}>부품 분석 중...</Text>
+
+              <ActivityIndicator
+                color="#FFFFFF"
+                size="small"
+              />
+
+              <Text
+                style={styles.primaryButtonText}
+              >
+                Finding set...
+              </Text>
+
             </View>
+
           ) : (
-            <Text style={styles.primaryButtonText}>부품 인식</Text>
+
+            <Text
+              style={styles.primaryButtonText}
+            >
+              Continue
+            </Text>
+
           )}
+
         </Pressable>
 
-        {/**
-         * 👉🏼 2026.11.08 recognizedPart에 인식 결과가 저장되었을 때만 결과 카드를 렌더링한다.
-         * `조건 && JSX` 형태는 조건이 참일 때만 해당 컴포넌트를 표시하는 조건부 렌더링 방식이다.
-         */}
-        {recognizedPart && (
-          <View style={styles.resultCard}>
-            <Text style={styles.resultLabel}>가장 유사한 부품</Text>
+      </View>
+    );
+  }
 
-            <View style={styles.resultContent}>
+
+  // ======================================================
+  // SET CONFIRMATION SCREEN
+  // ======================================================
+
+  function renderConfirmationScreen() {
+
+    if (!setInfo) {
+      return null;
+    }
+
+
+    return (
+
+      <ScrollView
+        contentContainerStyle={
+          styles.confirmContent
+        }
+
+        showsVerticalScrollIndicator={
+          false
+        }
+      >
+
+        <Text style={styles.brand}>
+          BrickBack
+        </Text>
+
+
+        <Text style={styles.bigTitle}>
+          Is this your LEGO set?
+        </Text>
+
+
+        {setInfo.set_img_url ? (
+
+          <Image
+            source={{
+              uri: setInfo.set_img_url,
+            }}
+
+            style={styles.confirmImage}
+
+            resizeMode="contain"
+          />
+
+        ) : null}
+
+
+        <View style={styles.setCard}>
+
+          <Text style={styles.setName}>
+            {setInfo.name}
+          </Text>
+
+
+          <View style={styles.infoRow}>
+
+            <Text style={styles.infoLabel}>
+              Set number
+            </Text>
+
+            <Text style={styles.infoValue}>
+              {setInfo.set_num}
+            </Text>
+
+          </View>
+
+
+          <View style={styles.infoRow}>
+
+            <Text style={styles.infoLabel}>
+              Pieces
+            </Text>
+
+            <Text style={styles.infoValue}>
+              {setInfo.num_parts}
+            </Text>
+
+          </View>
+
+
+          <View style={styles.infoRow}>
+
+            <Text style={styles.infoLabel}>
+              Year
+            </Text>
+
+            <Text style={styles.infoValue}>
+              {setInfo.year}
+            </Text>
+
+          </View>
+
+        </View>
+
+
+        <Pressable
+          style={[
+            styles.primaryButton,
+
+            isLoadingParts &&
+              styles.disabledButton,
+          ]}
+
+          onPress={confirmSet}
+
+          disabled={isLoadingParts}
+        >
+
+          {isLoadingParts ? (
+
+            <View style={styles.loadingRow}>
+
+              <ActivityIndicator
+                color="#FFFFFF"
+                size="small"
+              />
+
+              <Text
+                style={styles.primaryButtonText}
+              >
+                Loading set data...
+              </Text>
+
+            </View>
+
+          ) : (
+
+            <Text
+              style={styles.primaryButtonText}
+            >
+              Confirm
+            </Text>
+
+          )}
+
+        </Pressable>
+
+
+        <Pressable
+          style={styles.secondaryButton}
+
+          onPress={chooseDifferentSet}
+
+          disabled={isLoadingParts}
+        >
+
+          <Text
+            style={styles.secondaryButtonText}
+          >
+            This is not my set
+          </Text>
+
+        </Pressable>
+
+      </ScrollView>
+    );
+  }
+
+
+  // ======================================================
+  // PART RECOGNITION SCREEN
+  // ======================================================
+
+  function renderRecognitionScreen() {
+
+    return (
+
+      <ScrollView
+        contentContainerStyle={
+          styles.content
+        }
+
+        showsVerticalScrollIndicator={
+          false
+        }
+      >
+
+
+        {/* TOP BAR */}
+
+        <View style={styles.topRow}>
+
+          <View>
+
+            <Text style={styles.brandSmall}>
+              BrickBack
+            </Text>
+
+            <Text style={styles.currentSet}>
+              Set {setInfo?.set_num}
+            </Text>
+
+          </View>
+
+
+          <Pressable
+            onPress={() =>
+              setResetVisible(true)
+            }
+          >
+
+            <Text style={styles.startOver}>
+              Start over
+            </Text>
+
+          </Pressable>
+
+        </View>
+
+
+        {/* CONFIRMED SET SUMMARY */}
+
+        {setInfo ? (
+
+          <View style={styles.smallSetCard}>
+
+            {setInfo.set_img_url ? (
+
               <Image
-                source={{ uri: recognizedPart.img_url }}
-                style={styles.resultImage}
+                source={{
+                  uri: setInfo.set_img_url,
+                }}
+
+                style={styles.smallSetImage}
+
                 resizeMode="contain"
               />
 
+            ) : null}
+
+
+            <View style={styles.smallSetInfo}>
+
+              <Text style={styles.smallSetName}>
+                {setInfo.name}
+              </Text>
+
+              <Text style={styles.smallSetMeta}>
+                {setInfo.num_parts} pieces
+              </Text>
+
+              <Text style={styles.smallSetMeta}>
+                {setParts.length} inventory records loaded
+              </Text>
+
+            </View>
+
+          </View>
+
+        ) : null}
+
+
+        {/* PHOTO SECTION */}
+
+        <Text style={styles.sectionTitle}>
+          Find Your LEGO Piece
+        </Text>
+
+
+        <Text style={styles.description}>
+          Select a clear photo of the loose piece.
+        </Text>
+
+
+        <View style={styles.imageFrame}>
+
+          {selectedImage ? (
+
+            <Image
+              source={{
+                uri: selectedImage.uri,
+              }}
+
+              style={styles.selectedImage}
+
+              resizeMode="cover"
+            />
+
+          ) : (
+
+            <View
+              style={styles.imagePlaceholder}
+            >
+
+              <Text
+                style={styles.placeholderTitle}
+              >
+                No photo selected
+              </Text>
+
+
+              <Text
+                style={styles.placeholderText}
+              >
+                Place the LEGO piece on a plain surface with good lighting.
+              </Text>
+
+            </View>
+
+          )}
+
+        </View>
+
+
+        <Pressable
+          style={styles.secondaryButton}
+
+          onPress={handleSelectImage}
+
+          disabled={isAnalyzing}
+        >
+
+          <Text
+            style={styles.secondaryButtonText}
+          >
+
+            {selectedImage
+              ? 'Choose Another Photo'
+              : 'Choose Photo'}
+
+          </Text>
+
+        </Pressable>
+
+
+        <Pressable
+          style={[
+            styles.primaryButton,
+
+            (!selectedImage ||
+              isAnalyzing) &&
+              styles.disabledButton,
+          ]}
+
+          onPress={
+            handleRecognizePart
+          }
+
+          disabled={
+            !selectedImage ||
+            isAnalyzing
+          }
+        >
+
+          {isAnalyzing ? (
+
+            <View style={styles.loadingRow}>
+
+              <ActivityIndicator
+                color="#FFFFFF"
+                size="small"
+              />
+
+              <Text
+                style={styles.primaryButtonText}
+              >
+                Identifying part...
+              </Text>
+
+            </View>
+
+          ) : (
+
+            <Text
+              style={styles.primaryButtonText}
+            >
+              Identify Part
+            </Text>
+
+          )}
+
+        </Pressable>
+
+
+        {/* RESULT */}
+
+        {recognizedPart ? (
+
+          <View style={styles.resultCard}>
+
+            <Text style={styles.resultLabel}>
+              Best match
+            </Text>
+
+
+            <View style={styles.resultContent}>
+
+              <Image
+                source={{
+                  uri: recognizedPart.img_url,
+                }}
+
+                style={styles.resultImage}
+
+                resizeMode="contain"
+              />
+
+
               <View style={styles.resultDetails}>
-                <Text style={styles.partName} numberOfLines={3}>
+
+                <Text
+                  style={styles.partName}
+                  numberOfLines={3}
+                >
                   {recognizedPart.name}
                 </Text>
-                <Text style={styles.partMeta}>부품 번호 {recognizedPart.id}</Text>
-                {/* score는 0~1 범위이므로 100을 곱하고 Math.round로 반올림해 백분율로 표시한다. */}
+
+
                 <Text style={styles.partMeta}>
-                  유사도 {Math.round(recognizedPart.score * 100)}%
+                  Part number: {recognizedPart.id}
                 </Text>
+
+
+                <Text style={styles.partMeta}>
+                  Match: {Math.round(
+                    recognizedPart.score * 100
+                  )}%
+                </Text>
+
               </View>
+
             </View>
-            {/* 👉🏼 2026.11.08 버튼을 누르면 handleOpenPartLink를 실행해 외부 상세정보 페이지를 연다. */}
+
+
+            {/* SET MATCH */}
+
+            {recognizedPartMatch ? (
+
+            recognizedPartMatch.found ? (
+
+  <View style={styles.matchSuccess}>
+
+    <Text style={styles.matchTitle}>
+      ✓ This part is in your set
+    </Text>
+
+    <Text style={styles.matchText}>
+      Quantity used in this set: {recognizedPartMatch.quantity}
+    </Text>
+
+    {recognizedPartMatch.spareQuantity > 0 ? (
+      <Text style={styles.matchText}>
+        Extra spare pieces: {recognizedPartMatch.spareQuantity}
+      </Text>
+    ) : null}
+
+  </View>
+
+) : (
+
+  <View style={styles.matchWarning}>
+
+    <Text style={styles.matchTitle}>
+      ✕ This part was not found in your set
+    </Text>
+
+    <Text style={styles.matchText}>
+      No matching part number was found in this set.
+    </Text>
+
+  </View>
+
+)
+
+            ) : null}
+
+
             <Pressable
-              style={styles.externalLinkButton}
-              onPress={handleOpenPartLink}
+              style={styles.linkButton}
+
+              onPress={
+                handleOpenPartLink
+              }
             >
-              <Text style={styles.externalLinkButtonText}>
-                부품 상세정보 보기
+
+              <Text
+                style={styles.linkButtonText}
+              >
+                View Part Details
               </Text>
+
             </Pressable>
+
           </View>
-        )}
+
+        ) : null}
+
       </ScrollView>
+    );
+  }
+
+
+  // ======================================================
+  // MAIN RETURN
+  // ======================================================
+
+  return (
+
+    <View style={styles.screen}>
+
+      <StatusBar style="dark" />
+
+
+      {screen === 'start' &&
+        renderStartScreen()}
+
+
+      {screen === 'confirm' &&
+        renderConfirmationScreen()}
+
+
+      {screen === 'recognize' &&
+        renderRecognitionScreen()}
+
+
+      {/* MESSAGE MODAL */}
 
       <Modal
-        visible={isMessageModalVisible}
+        visible={messageVisible}
+
         transparent
+
         animationType="fade"
-        onRequestClose={closeMessage}
+
+        onRequestClose={
+          closeMessage
+        }
       >
-        <Modal
-  visible={resetVisible}
-  transparent={true}
-  animationType="fade"
-  onRequestClose={closeResetModal}
->
-  <View style={{
-    flex: 1,
-    justifyContent: "center",
-    alignItems: "center",
-    backgroundColor: "rgba(0,0,0,0.5)"
-  }}>
-    <View style={{
-      backgroundColor: "white",
-      padding: 25,
-      borderRadius: 15,
-      width: "80%",
-      alignItems: "center"
-    }}>
-      <Text style={{ fontSize: 18, marginBottom: 20 }}>
-        처음부터 다시 시작할까요?
-      </Text>
 
-      <Pressable onPress={closeResetModal}>
-        <Text>취소</Text>
-      </Pressable>
-
-      <Pressable onPress={resetApp}>
-        <Text>초기화</Text>
-      </Pressable>
-    </View>
-  </View>
-</Modal>
         <View style={styles.modalOverlay}>
-          <View style={styles.modalContent}>
-            <Text style={styles.modalTitle}>{modalTitle}</Text>
-            <Text style={styles.modalMessage}>{modalMessage}</Text>
 
-            <Pressable style={styles.modalButton} onPress={closeMessage}>
-              <Text style={styles.modalButtonText}>확인</Text>
+          <View style={styles.modalContent}>
+
+            <Text style={styles.modalTitle}>
+              {modalTitle}
+            </Text>
+
+
+            <Text style={styles.modalMessage}>
+              {modalMessage}
+            </Text>
+
+
+            <Pressable
+              style={styles.modalButton}
+
+              onPress={closeMessage}
+            >
+
+              <Text
+                style={styles.modalButtonText}
+              >
+                OK
+              </Text>
+
             </Pressable>
+
           </View>
+
         </View>
+
       </Modal>
+
+
+      {/* RESET MODAL */}
+
+      <Modal
+        visible={resetVisible}
+
+        transparent
+
+        animationType="fade"
+
+        onRequestClose={() =>
+          setResetVisible(false)
+        }
+      >
+
+        <View style={styles.modalOverlay}>
+
+          <View style={styles.modalContent}>
+
+            <Text style={styles.modalTitle}>
+              Start over?
+            </Text>
+
+
+            <Text style={styles.modalMessage}>
+              Your current set, photo, and recognition result will be cleared.
+            </Text>
+
+
+            <Pressable
+              style={styles.modalButton}
+
+              onPress={resetApp}
+            >
+
+              <Text
+                style={styles.modalButtonText}
+              >
+                Start Over
+              </Text>
+
+            </Pressable>
+
+
+            <Pressable
+              style={styles.cancelButton}
+
+              onPress={() =>
+                setResetVisible(false)
+              }
+            >
+
+              <Text
+                style={styles.cancelButtonText}
+              >
+                Cancel
+              </Text>
+
+            </Pressable>
+
+          </View>
+
+        </View>
+
+      </Modal>
+
     </View>
   );
 }
 
+
+// ======================================================
+// STYLES
+// ======================================================
+
 const styles = StyleSheet.create({
-  startScreen: {
-  flex: 1,
-  backgroundColor: '#F5F6F8',
-},
 
-startContent: {
-  flex: 1,
-  justifyContent: 'center',
-  paddingHorizontal: 24,
-},
-
-startTitle: {
-  color: '#172033',
-  fontSize: 28,
-  fontWeight: '700',
-  textAlign: 'center',
-  marginBottom: 32,
-},
-
-setNumberInput: {
-  width: '100%',
-  height: 58,
-  paddingHorizontal: 18,
-  borderWidth: 1,
-  borderColor: '#CBD2DC',
-  borderRadius: 14,
-  backgroundColor: '#FFFFFF',
-  fontSize: 18,
-  textAlign: 'center',
-},
-
-setNumberError: {
-  color: '#D92D20',
-  fontSize: 14,
-  textAlign: 'center',
-  marginTop: 10,
-},
-
-startButton: {
-  width: '100%',
-  marginTop: 18,
-  paddingVertical: 15,
-  borderRadius: 12,
-  backgroundColor: '#2563EB',
-  alignItems: 'center',
-},
-
-startButtonText: {
-  color: '#FFFFFF',
-  fontSize: 17,
-  fontWeight: '700',
-},
   screen: {
     flex: 1,
     backgroundColor: '#F5F6F8',
   },
+
+
+  centerScreen: {
+    flex: 1,
+    width: '100%',
+    maxWidth: 520,
+    alignSelf: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 24,
+  },
+
+
+  confirmContent: {
+    flexGrow: 1,
+    width: '100%',
+    maxWidth: 520,
+    alignSelf: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 24,
+    paddingVertical: 50,
+  },
+
+
   content: {
     flexGrow: 1,
     width: '100%',
     maxWidth: 520,
     alignSelf: 'center',
-    paddingTop: 72,
+    paddingTop: 64,
     paddingHorizontal: 24,
-    paddingBottom: 40,
+    paddingBottom: 50,
   },
-  title: {
+
+
+  brand: {
+    color: '#2563EB',
+    fontSize: 22,
+    fontWeight: '800',
+    textAlign: 'center',
+    marginBottom: 26,
+  },
+
+
+  brandSmall: {
+    color: '#172033',
+    fontSize: 20,
+    fontWeight: '800',
+  },
+
+
+  bigTitle: {
+    color: '#172033',
+    fontSize: 30,
+    lineHeight: 38,
+    fontWeight: '700',
+    textAlign: 'center',
+    marginBottom: 12,
+  },
+
+
+  sectionTitle: {
     color: '#172033',
     fontSize: 28,
     fontWeight: '700',
     textAlign: 'center',
-  },
-  subtitle: {
     marginTop: 8,
-    marginBottom: 24,
+  },
+
+
+  description: {
     color: '#667085',
     fontSize: 15,
     lineHeight: 22,
     textAlign: 'center',
+    marginTop: 8,
+    marginBottom: 24,
   },
-  /**
-   * 👉🏼 2026.11.08 사진 미리보기 영역의 크기와 모양을 지정한다.
-   * aspectRatio로 너비와 높이의 비율을 정하고, overflow를 hidden으로 설정해 둥근 영역 밖으로 나온 이미지를 잘라낸다.
-   */
+
+
+  input: {
+    width: '100%',
+    height: 58,
+    paddingHorizontal: 18,
+    borderWidth: 1,
+    borderColor: '#CBD2DC',
+    borderRadius: 14,
+    backgroundColor: '#FFFFFF',
+    color: '#172033',
+    fontSize: 18,
+    textAlign: 'center',
+  },
+
+
+  errorText: {
+    color: '#D92D20',
+    fontSize: 14,
+    textAlign: 'center',
+    marginTop: 10,
+  },
+
+
+  primaryButton: {
+    width: '100%',
+    marginTop: 16,
+    paddingVertical: 15,
+    borderRadius: 12,
+    backgroundColor: '#2563EB',
+    alignItems: 'center',
+  },
+
+
+  primaryButtonText: {
+    color: '#FFFFFF',
+    fontSize: 16,
+    fontWeight: '700',
+  },
+
+
+  disabledButton: {
+    backgroundColor: '#AAB7CF',
+  },
+
+
+  secondaryButton: {
+    width: '100%',
+    marginTop: 12,
+    paddingVertical: 14,
+    borderWidth: 1,
+    borderColor: '#CBD2DC',
+    borderRadius: 12,
+    backgroundColor: '#FFFFFF',
+    alignItems: 'center',
+  },
+
+
+  secondaryButtonText: {
+    color: '#344054',
+    fontSize: 16,
+    fontWeight: '600',
+  },
+
+
+  loadingRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+
+
+  // CONFIRM SCREEN
+
+  confirmImage: {
+    width: '100%',
+    height: 260,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 16,
+    marginTop: 12,
+    marginBottom: 18,
+  },
+
+
+  setCard: {
+    width: '100%',
+    padding: 20,
+    borderWidth: 1,
+    borderColor: '#E1E5EC',
+    borderRadius: 16,
+    backgroundColor: '#FFFFFF',
+  },
+
+
+  setName: {
+    color: '#172033',
+    fontSize: 22,
+    lineHeight: 28,
+    fontWeight: '700',
+    textAlign: 'center',
+    marginBottom: 18,
+  },
+
+
+  infoRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    paddingVertical: 8,
+    borderTopWidth: 1,
+    borderTopColor: '#EEF0F3',
+  },
+
+
+  infoLabel: {
+    color: '#667085',
+    fontSize: 15,
+  },
+
+
+  infoValue: {
+    color: '#172033',
+    fontSize: 15,
+    fontWeight: '600',
+  },
+
+
+  // TOP BAR
+
+  topRow: {
+    width: '100%',
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 24,
+  },
+
+
+  currentSet: {
+    color: '#667085',
+    fontSize: 13,
+    marginTop: 3,
+  },
+
+
+  startOver: {
+    color: '#2563EB',
+    fontSize: 14,
+    fontWeight: '600',
+  },
+
+
+  // SMALL SET CARD
+
+  smallSetCard: {
+    width: '100%',
+    padding: 14,
+    borderWidth: 1,
+    borderColor: '#E1E5EC',
+    borderRadius: 16,
+    backgroundColor: '#FFFFFF',
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 26,
+  },
+
+
+  smallSetImage: {
+    width: 90,
+    height: 75,
+    backgroundColor: '#F7F8FA',
+    borderRadius: 10,
+  },
+
+
+  smallSetInfo: {
+    flex: 1,
+    marginLeft: 14,
+  },
+
+
+  smallSetName: {
+    color: '#172033',
+    fontSize: 16,
+    fontWeight: '700',
+  },
+
+
+  smallSetMeta: {
+    color: '#667085',
+    fontSize: 12,
+    marginTop: 4,
+  },
+
+
+  // PHOTO
+
   imageFrame: {
     width: '100%',
     aspectRatio: 1.35,
@@ -658,73 +1743,41 @@ startButtonText: {
     borderRadius: 18,
     backgroundColor: '#E9ECF1',
   },
+
+
   selectedImage: {
     width: '100%',
     height: '100%',
   },
+
+
   imagePlaceholder: {
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
     paddingHorizontal: 32,
   },
+
+
   placeholderTitle: {
     color: '#344054',
     fontSize: 16,
     fontWeight: '600',
     textAlign: 'center',
   },
+
+
   placeholderText: {
-    marginTop: 6,
+    marginTop: 7,
     color: '#8A94A6',
     fontSize: 13,
     lineHeight: 19,
     textAlign: 'center',
   },
-  /**
-   * 👉🏼 2026.11.08 사진 선택 버튼은 흰색 배경과 테두리를 사용하는 보조 버튼으로 구성한다.
-   * padding으로 버튼 안쪽 여백을 확보하고, borderRadius로 모서리를 둥글게 만든다.
-   */
-  secondaryButton: {
-    width: '100%',
-    marginTop: 16,
-    paddingVertical: 13,
-    borderWidth: 1,
-    borderColor: '#CBD2DC',
-    borderRadius: 12,
-    backgroundColor: '#FFFFFF',
-    alignItems: 'center',
-  },
-  secondaryButtonText: {
-    color: '#344054',
-    fontSize: 16,
-    fontWeight: '600',
-  },
-  primaryButton: {
-    width: '100%',
-    marginTop: 10,
-    paddingVertical: 14,
-    borderRadius: 12,
-    backgroundColor: '#2563EB',
-    alignItems: 'center',
-  },
-  disabledButton: {
-    backgroundColor: '#AAB7CF',
-  },
-  primaryButtonText: {
-    color: '#FFFFFF',
-    fontSize: 16,
-    fontWeight: '700',
-  },
-  loadingRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  /**
-   * 👉🏼 2026.11.08 인식된 부품 정보를 하나의 카드처럼 구분해 보여주는 스타일이다.
-   * 카드 내부의 resultContent에는 flexDirection을 row로 지정해 부품 이미지와 설명을 가로 방향으로 배치한다.
-   */
+
+
+  // RESULT
+
   resultCard: {
     width: '100%',
     marginTop: 24,
@@ -734,79 +1787,83 @@ startButtonText: {
     borderRadius: 16,
     backgroundColor: '#FFFFFF',
   },
+
+
   resultLabel: {
-    marginBottom: 14,
     color: '#667085',
     fontSize: 13,
     fontWeight: '600',
+    marginBottom: 14,
   },
+
+
   resultContent: {
     flexDirection: 'row',
     alignItems: 'center',
   },
+
+
   resultImage: {
     width: 92,
     height: 92,
     borderRadius: 12,
     backgroundColor: '#F3F4F6',
   },
+
+
   resultDetails: {
     flex: 1,
     marginLeft: 16,
   },
+
+
   partName: {
     color: '#172033',
     fontSize: 17,
     lineHeight: 23,
     fontWeight: '700',
   },
+
+
   partMeta: {
-    marginTop: 5,
     color: '#667085',
     fontSize: 14,
+    marginTop: 5,
   },
-  modalOverlay: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: 24,
-    backgroundColor: 'rgba(15, 23, 42, 0.45)',
+
+
+  matchSuccess: {
+    marginTop: 18,
+    padding: 14,
+    borderRadius: 12,
+    backgroundColor: '#ECFDF3',
   },
-  modalContent: {
-    width: '100%',
-    maxWidth: 340,
-    padding: 24,
-    borderRadius: 16,
-    backgroundColor: '#FFFFFF',
+
+
+  matchWarning: {
+    marginTop: 18,
+    padding: 14,
+    borderRadius: 12,
+    backgroundColor: '#FFF7ED',
   },
-  modalTitle: {
+
+
+  matchTitle: {
     color: '#172033',
-    fontSize: 20,
+    fontSize: 15,
     fontWeight: '700',
-    textAlign: 'center',
   },
-  modalMessage: {
-    marginTop: 10,
+
+
+  matchText: {
     color: '#667085',
-    fontSize: 15,
-    lineHeight: 22,
-    textAlign: 'center',
+    fontSize: 13,
+    lineHeight: 19,
+    marginTop: 4,
   },
-  modalButton: {
-    width: '100%',
-    marginTop: 22,
-    paddingVertical: 12,
-    borderRadius: 10,
-    backgroundColor: '#2563EB',
-    alignItems: 'center',
-  },
-  modalButtonText: {
-    color: '#FFFFFF',
-    fontSize: 15,
-    fontWeight: '700',
-  },
-  // 👉🏼 2026.11.08 외부 링크 버튼은 파란 테두리를 사용해 주요 인식 버튼과 시각적으로 구분한다.
-  externalLinkButton: {
+
+
+  linkButton: {
     width: '100%',
     marginTop: 18,
     paddingVertical: 12,
@@ -816,9 +1873,80 @@ startButtonText: {
     alignItems: 'center',
   },
 
-  externalLinkButtonText: {
+
+  linkButtonText: {
     color: '#2563EB',
     fontSize: 15,
     fontWeight: '600',
   },
+
+
+  // MODAL
+
+  modalOverlay: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 24,
+    backgroundColor: 'rgba(15, 23, 42, 0.45)',
+  },
+
+
+  modalContent: {
+    width: '100%',
+    maxWidth: 340,
+    padding: 24,
+    borderRadius: 16,
+    backgroundColor: '#FFFFFF',
+  },
+
+
+  modalTitle: {
+    color: '#172033',
+    fontSize: 20,
+    fontWeight: '700',
+    textAlign: 'center',
+  },
+
+
+  modalMessage: {
+    marginTop: 10,
+    color: '#667085',
+    fontSize: 15,
+    lineHeight: 22,
+    textAlign: 'center',
+  },
+
+
+  modalButton: {
+    width: '100%',
+    marginTop: 22,
+    paddingVertical: 12,
+    borderRadius: 10,
+    backgroundColor: '#2563EB',
+    alignItems: 'center',
+  },
+
+
+  modalButtonText: {
+    color: '#FFFFFF',
+    fontSize: 15,
+    fontWeight: '700',
+  },
+
+
+  cancelButton: {
+    width: '100%',
+    marginTop: 10,
+    paddingVertical: 12,
+    alignItems: 'center',
+  },
+
+
+  cancelButtonText: {
+    color: '#667085',
+    fontSize: 15,
+    fontWeight: '600',
+  },
 });
+}
